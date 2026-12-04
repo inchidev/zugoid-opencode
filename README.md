@@ -2,10 +2,10 @@
 
 Open a Zugoid Server in a panel and use its MCP tools in the current OpenCode chat. This beta has been tested with OpenCode Desktop 2.4.4 on macOS.
 
-## Install the beta from GitHub
+## Install the beta
 
 ```sh
-opencode plugin add 'github:inchidev/zugoid-opencode#v0.1.0-beta.1'
+opencode plugin add @zugoid/opencode
 ```
 
 1. Open a chat in OpenCode Desktop and click the Zugoid logo near the bottom-left edge of the window.
