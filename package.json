@@ -1,0 +1,25 @@
+{
+  "name": "@zugoid/opencode",
+  "version": "0.1.0-beta.1",
+  "type": "module",
+  "exports": {
+    ".": "./server.mjs",
+    "./gui-experimental": "./desktop.cjs"
+  },
+  "description": "Zugoid Server panel and per-chat MCP for OpenCode Desktop",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inchidev/zugoid-opencode.git"
+  },
+  "homepage": "https://github.com/inchidev/zugoid-opencode#readme",
+  "files": [
+    "desktop.cjs",
+    "routing.cjs",
+    "server.mjs"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
