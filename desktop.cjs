@@ -14,16 +14,21 @@ const stateOutput = {
   type: 'object', required: ['status'], additionalProperties: false,
   properties: { status: string, connector: string, origin: string, url: string },
 }
+const originInput = {
+  type: 'object', required: ['origin'], additionalProperties: false,
+  properties: { origin: string },
+}
 const selectionInput = {
-  type: 'object', required: ['sessionID', 'origin'], additionalProperties: false,
+  type: 'object', required: ['origin'], additionalProperties: false,
   properties: { sessionID: string, origin: string },
 }
 const routing = {
-  id: 'zugoid-opencode-routing',
+  id: 'zugoid-opencode-routing-v2',
   methods: {
     select: { input: selectionInput, output: stateOutput },
     authorize: { input: selectionInput, output: stateOutput },
     status: { input: idInput, output: stateOutput },
+    connection: { input: originInput, output: stateOutput },
   },
   events: {},
 }
@@ -344,7 +349,7 @@ function renderWorkspace(ctx, register, notify) {
   function showMcpStatus(state) {
     mcpState = state
     const labels = {
-      connected: 'Connected for this chat',
+      connected: currentSessionID() ? 'Connected for this chat' : 'Connected · choose this Server in a chat',
       needs_auth: 'Connect MCP to this Zugoid Server',
       needs_sign_in: 'Sign in to this Server here to connect MCP',
       awaiting_auth: 'Review MCP access in this panel',
@@ -358,7 +363,6 @@ function renderWorkspace(ctx, register, notify) {
       loading: 'Checking connection for this chat',
       pending: 'Waiting for this Server’s MCP connection',
       disabled: 'Enable this Server in /mcp',
-      no_chat: 'Open an OpenCode chat to select its MCP Server',
       not_selected: 'Choose a Zugoid Server for this chat',
       unavailable: 'Could not check this chat’s MCP connection',
     }
@@ -374,13 +378,16 @@ function renderWorkspace(ctx, register, notify) {
     const choose = state === 'not_selected' && Boolean(selected)
     const review = state === 'awaiting_auth'
     const completing = state === 'completing_auth'
-    mcpFooter.style.display = offer || choose || review || completing ? 'flex' : 'none'
-    web.style.bottom = (embedInset + (offer || choose || review || completing ? 36 : 0)) + 'px'
+    const connectedOutsideChat = state === 'connected' && !currentSessionID()
+    const showFooter = offer || choose || review || completing || connectedOutsideChat
+    mcpFooter.style.display = showFooter ? 'flex' : 'none'
+    web.style.bottom = (embedInset + (showFooter ? 36 : 0)) + 'px'
     mcpMessage.textContent = offer ? 'Let OpenCode use ' + (selected?.name ?? 'this Server') + ' via MCP'
       : choose ? 'Choose a Zugoid Server for this chat'
-      : review ? 'Review MCP access for ' + (selected?.name ?? 'this Server') : 'Connecting MCP…'
+      : review ? 'Review MCP access for ' + (selected?.name ?? 'this Server')
+      : connectedOutsideChat ? 'MCP connected. Choose this Server in an OpenCode chat.' : 'Connecting MCP…'
     mcpAction.textContent = offer ? 'Connect MCP' : choose ? 'Use ' + selected.name : 'Back to Zugoid'
-    mcpAction.hidden = completing
+    mcpAction.hidden = completing || connectedOutsideChat
   }
 
   function currentSessionID() {
@@ -397,7 +404,7 @@ function renderWorkspace(ctx, register, notify) {
     authTimer = setTimeout(async () => {
       if (!isCurrentSelection(request, sessionID)) return
       try {
-        const state = await mcp().status({ sessionID })
+        const state = sessionID ? await mcp().status({ sessionID }) : await mcp().connection({ origin })
         if (isCurrentSelection(request, sessionID) && state.origin === origin) {
           await updateMcp(request, sessionID, origin, state.status, connectionDeadline)
         }
@@ -444,7 +451,8 @@ function renderWorkspace(ctx, register, notify) {
     clearTimeout(authTimer)
     showMcpStatus('starting_auth')
     try {
-      const state = await mcp().authorize({ sessionID, origin })
+      const input = sessionID ? { sessionID, origin } : { origin }
+      const state = await mcp().authorize(input)
       if (!isCurrentSelection(request, sessionID)) return
       if (!state.url) {
         await updateMcp(request, sessionID, origin, state.status)
@@ -463,7 +471,7 @@ function renderWorkspace(ctx, register, notify) {
   mcpAction.addEventListener('click', async () => {
     const sessionID = currentSessionID()
     const origin = selected?.origin
-    if (!sessionID || !origin) return
+    if (!origin) return
     if (mcpState === 'needs_auth') {
       void authorizeServer(sessionID, origin)
     } else if (mcpState === 'not_selected') {
@@ -487,14 +495,12 @@ function renderWorkspace(ctx, register, notify) {
     clearTimeout(authTimer)
     if (!embedId() || selected?.origin !== server.origin) void openServer(server)
     else if (!form.hidden) hideForm()
-    if (!sessionID) {
-      showMcpStatus('no_chat')
-      return
-    }
     showMcpStatus('loading')
     pendingSelection = pendingSelection.then(async () => {
       try {
-        const state = await mcp().select({ sessionID, origin: server.origin })
+        const { origin } = server
+        const input = sessionID ? { sessionID, origin } : { origin }
+        const state = await mcp().select(input)
         if (!isCurrentSelection(request, sessionID)) return
         await updateMcp(request, sessionID, server.origin, state.status)
       } catch {
@@ -505,7 +511,7 @@ function renderWorkspace(ctx, register, notify) {
 
   mcpStatus.addEventListener('click', () => {
     const sessionID = currentSessionID()
-    if (!selected || !sessionID) return
+    if (!selected) return
     if (['needs_auth', 'declined', 'auth_unavailable'].includes(mcpState)) {
       void authorizeServer(sessionID, selected.origin)
     } else {
@@ -520,24 +526,28 @@ function renderWorkspace(ctx, register, notify) {
     const last = localStorage.getItem(selectedKey)
     let server = servers.find(entry => entry.origin === last) ?? servers[0]
     if (!server) {
-      showMcpStatus(sessionID ? 'not_selected' : 'no_chat')
+      showMcpStatus('not_selected')
       setVisible(false)
       form.hidden = false
       input.focus()
       return
     }
-    let state = 'no_chat'
-    if (sessionID) {
-      showMcpStatus('loading')
-      await pendingSelection
-      try {
+    let state
+    showMcpStatus('loading')
+    await pendingSelection
+    if (!isCurrentSelection(request, sessionID)) return
+    try {
+      if (sessionID) {
         const connection = await mcp().status({ sessionID })
         server = servers.find(entry => entry.origin === connection.origin) ?? server
         state = !connection.origin ? connection.status
           : connection.origin === server.origin ? connection.status : 'unavailable'
-      } catch {
-        state = 'unavailable'
+      } else {
+        const connection = await mcp().select({ origin: server.origin })
+        state = connection.status
       }
+    } catch {
+      state = 'unavailable'
     }
     if (!isCurrentSelection(request, sessionID)) return
     if (!embedId() || selected?.origin !== server.origin) await openServer(server)

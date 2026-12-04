@@ -141,10 +141,12 @@ export default {
 
     await ctx.rpc.register(routing, {
       async select({ sessionID, origin }) {
-        await ctx.session.get({ sessionID })
         const url = new URL(origin)
         if (url.protocol !== 'https:' || url.origin !== origin) throw new Error('Expected HTTPS Server origin')
-        await ctx.storage.set(keyFor(sessionID), origin)
+        if (sessionID) {
+          await ctx.session.get({ sessionID })
+          await ctx.storage.set(keyFor(sessionID), origin)
+        }
         try {
           await ensureConnector(origin)
         } catch {
@@ -155,8 +157,11 @@ export default {
       async status({ sessionID }) {
         return statusFor(await bindingFor(sessionID))
       },
+      async connection({ origin }) {
+        return statusFor(origin)
+      },
       async authorize({ sessionID, origin }) {
-        if (await bindingFor(sessionID) !== origin) return { origin, status: 'selection_changed' }
+        if (sessionID && await bindingFor(sessionID) !== origin) return { origin, status: 'selection_changed' }
         const state = await statusFor(origin)
         if (state.status !== 'needs_auth') return state
         const { data: integrations } = await ctx.integration.list()
